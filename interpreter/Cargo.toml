@@ -1,0 +1,18 @@
+[package]
+name = "interpreter"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+crossbeam-channel = "0.5"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "E2E"
+harness = false
+
+[features]
+default = ["bench-internals"]
+bench-internals = []
