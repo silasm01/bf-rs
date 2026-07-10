@@ -5,8 +5,8 @@ pub(crate) enum Instruction {
     Add(u8),
     Sub(u8),
 
-    Right,
-    Left,
+    Right(u8),
+    Left(u8),
 
     Input,
     Output,
@@ -26,8 +26,8 @@ fn to_instructions(program: String) -> Vec<Instruction> {
         match i {
             43 => parsed.push(Instruction::Add(1)),
             45 => parsed.push(Instruction::Sub(1)),
-            60 => parsed.push(Instruction::Left),
-            62 => parsed.push(Instruction::Right),
+            60 => parsed.push(Instruction::Left(1)),
+            62 => parsed.push(Instruction::Right(1)),
             46 => parsed.push(Instruction::Output),
             91 => parsed.push(Instruction::JumpIfZero(0)),
             93 => parsed.push(Instruction::JumpIfNonZero(0)),
@@ -44,11 +44,17 @@ pub(crate) fn parse(program: String) -> (Vec<Instruction>, Vec<usize>) {
 
     parsed = simple_squish(parsed);
 
+    // println!("{:?}", parsed);
+    // exit(0);
+
     parsed = clear_loop(parsed);
 
     parsed = scan_loop(parsed);
 
     let movetable;
+
+    // println!("{:?}", parsed);
+    // exit(0);
 
     (parsed, movetable) = jump_table(parsed);
 
@@ -89,7 +95,7 @@ fn jump_table(program: Vec<Instruction>) -> (Vec<Instruction>, Vec<usize>) {
                 move_brackets.iter_mut().for_each(|(_,t)| *t += 1);
             },
 
-            Instruction::Add(count) | Instruction::Sub(count) => {
+            Instruction::Add(count) | Instruction::Sub(count) | Instruction::Left(count) | Instruction::Right(count)=> {
                 parsed.push(*instruction);
 
                 movetable.push(*count as usize);
@@ -97,6 +103,8 @@ fn jump_table(program: Vec<Instruction>) -> (Vec<Instruction>, Vec<usize>) {
             }
 
             Instruction::Scan(_) | Instruction::Clear => {
+                parsed.push(*instruction);
+
                 movetable.push(3);
                 move_brackets.iter_mut().for_each(|(_,t)| *t += 3);
             }
@@ -108,6 +116,7 @@ fn jump_table(program: Vec<Instruction>) -> (Vec<Instruction>, Vec<usize>) {
                 parsed.push(*instruction);
             }
         }
+        // println!("{:?}", parsed);
     }
 
     (parsed, movetable)
@@ -134,6 +143,20 @@ fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
                 }
             }
             parsed.push(Instruction::Sub(amount));
+        } else if discriminant(&chunk[0]) == discriminant(&Instruction::Right(0)) {
+            for instruction in chunk {
+                if let Instruction::Right(i) = instruction {
+                    amount += i
+                }
+            } 
+            parsed.push(Instruction::Right(amount));
+        } else if discriminant(&chunk[0]) == discriminant(&Instruction::Left(0)) {
+            for instruction in chunk {
+                if let Instruction::Left(i) = instruction {
+                    amount += i
+                }
+            } 
+            parsed.push(Instruction::Left(amount));
         } else {
             for instruction in chunk {
                 parsed.push(*instruction);
@@ -174,11 +197,11 @@ fn scan_loop(program: Vec<Instruction>) -> Vec<Instruction> {
     .enumerate()
     .filter(|(_, window)| {
         discriminant(&window[0]) == discriminant(&Instruction::JumpIfZero(0))
-            && (&window[1] == &Instruction::Right || &window[1] == &Instruction::Left)
+            && (&window[1] == &Instruction::Right(1) || &window[1] == &Instruction::Left(1))
             && discriminant(&window[2]) == discriminant(&Instruction::JumpIfNonZero(0))
     }).map(|(i, window)| (i, match window[1] {
-        Instruction::Left => -1,
-        Instruction::Right => 1,
+        Instruction::Left(1) => -1,
+        Instruction::Right(1) => 1,
         _ => 0
     })).collect();
 

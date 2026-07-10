@@ -1,4 +1,4 @@
-use interpreter::{InterpreterMode, Snapshot};
+use interpreter::{InterpreterStatus, Snapshot};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout},
@@ -11,9 +11,9 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // program
+            Constraint::Length(8), // program
             Constraint::Min(0),    // middle panels
-            Constraint::Length(3), // output
+            Constraint::Length(10), // output
             Constraint::Length(1), // status bar
         ])
         .split(frame.area());
@@ -120,10 +120,10 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
     // ── Info panel ──
     {
         let mode_color = match snapshot.mode {
-            InterpreterMode::Step => Color::Cyan,
-            InterpreterMode::Run => Color::Green,
-            InterpreterMode::Done => Color::Yellow,
-            InterpreterMode::Input => Color::Red,
+            InterpreterStatus::Paused => Color::Cyan,
+            InterpreterStatus::Running => Color::Green,
+            InterpreterStatus::Finished => Color::Yellow,
+            InterpreterStatus::WaitingForInput => Color::Red,
         };
 
         // // Speed pips
@@ -218,20 +218,21 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
     // ── Output panel ──
     {
         let out = String::from_utf8_lossy(&snapshot.output).to_string();
-        let para = Paragraph::new(out)
+        let para = Paragraph::new(out.clone())
             .style(Style::default().fg(Color::Cyan))
             .wrap(Wrap { trim: false })
-            .block(Block::default().borders(Borders::ALL).title(" output "));
+            .block(Block::default().borders(Borders::ALL).title(" output "))
+            .scroll(((out.split("\n").collect::<Vec<_>>().len() as u16).saturating_sub(7),0));
         frame.render_widget(para, outer[2]);
     }
 
     // ── Status bar ──
     {
         let (mode_label, mode_color) = match snapshot.mode {
-            InterpreterMode::Done => (" DONE ", Color::Yellow),
-            InterpreterMode::Step => (" STEP ", Color::Cyan),
-            InterpreterMode::Run => (" RUN ", Color::Green),
-            InterpreterMode::Input => (" INPUT ", Color::Red),
+            InterpreterStatus::Finished => (" DONE ", Color::Yellow),
+            InterpreterStatus::Paused => (" STEP ", Color::Cyan),
+            InterpreterStatus::Running => (" RUN ", Color::Green),
+            InterpreterStatus::WaitingForInput => (" INPUT ", Color::Red),
         };
 
         let keys = Line::from(vec![

@@ -13,6 +13,10 @@ criterion = "0.8.2"
 name = "E2E"
 harness = false
 
+[[bench]]
+name = "parser"
+harness = false
+
 [features]
 default = ["bench-internals"]
 bench-internals = []
