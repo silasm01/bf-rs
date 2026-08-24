@@ -1,0 +1,54 @@
+// ---- functions (non-recursive, compiled via inlining) ----
+fn square(n) {
+    let temp = n*n;
+    return temp;
+}
+
+fn max(a, b) {
+    if (a > b) {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+// ---- arithmetic + operator precedence ----
+let x = 2 + 3 * 4;        // tests precedence: * before + -> 14
+let w = (2 + 3) * 4;      // tests parens overriding precedence -> 20
+
+// ---- function calls, nested expressions ----
+let y = square(5);        // -> 25
+let z = max(x, y);        // -> 25
+let diff = z - x;         // tests sub -> 11
+
+print(x);      // 14
+print(w);      // 20
+print(y);      // 25
+print(z);      // 25
+print(diff);   // 11
+
+// ---- while loop + reassignment ----
+let sum = 0;
+let i = 1;
+while (i <= 5) {
+    sum = sum + i;
+    i = i + 1;
+}
+print(sum);    // 15  (1+2+3+4+5)
+
+// ---- nested if/else inside a loop ----
+let count = 0;
+let n = 10;
+while (n > 0) {
+    if (n > 5) {
+        count = count + 1;
+    } else {
+        count = count - 1;
+    }
+    n = n - 1;
+}
+print(count);  // 0  (five +1's for n=10..6, five -1's for n=5..1)
+
+let l = square(max(sum,3));
+
+let j = square(square(5));

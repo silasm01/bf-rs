@@ -1,7 +1,9 @@
-use std::{mem::discriminant, vec};
+use std::{collections::HashMap, mem::discriminant, vec};
 
-#[derive(PartialEq, Debug, Copy, Clone)]
-pub(crate) enum Instruction {
+use crate::parser::Instruction::{JumpIfNonZero, JumpIfZero};
+
+#[derive(PartialEq, Debug, Clone)]
+pub enum Instruction {
     Add(u8),
     Sub(u8),
 
@@ -16,7 +18,9 @@ pub(crate) enum Instruction {
 
     // Extended
     Clear,
-    Scan(i8)
+    Scan(i8),
+    // MultMove(i8, i8)
+    MultMove(Vec<(i8,i8)>)
 }
 
 fn to_instructions(program: String) -> Vec<Instruction> {
@@ -41,89 +45,26 @@ fn to_instructions(program: String) -> Vec<Instruction> {
 
 pub(crate) fn parse(program: String) -> (Vec<Instruction>, Vec<usize>) {
     let mut parsed: Vec<Instruction> = to_instructions(program);
+    let mut uncompressed_lengths: Vec<usize> = parsed.iter().map(|_| 1).collect();
 
-    parsed = simple_squish(parsed);
+    parsed = simple_squish(parsed, &mut uncompressed_lengths);
 
-    // println!("{:?}", parsed);
-    // exit(0);
+    parsed = mult_move(parsed, &mut uncompressed_lengths);
 
-    parsed = clear_loop(parsed);
+    parsed = clear_loop(parsed, &mut uncompressed_lengths);
 
-    parsed = scan_loop(parsed);
+    parsed = scan_loop(parsed, &mut uncompressed_lengths);
 
-    let movetable;
+    parsed = jump_table(parsed);
 
-    // println!("{:?}", parsed);
-    // exit(0);
+    // println!("Uncom: {:?}", uncompressed_lengths);
 
-    (parsed, movetable) = jump_table(parsed);
-
-    (parsed, movetable)
+    (parsed, uncompressed_lengths)
 }
 
-fn jump_table(program: Vec<Instruction>) -> (Vec<Instruction>, Vec<usize>) {
-    let mut parsed: Vec<Instruction> = vec![];
-
-    let mut opening_brackets = vec![];
-
-    let mut movetable: Vec<usize> = vec![];
-
-    let mut move_brackets: Vec<(usize, usize)> = vec![];
-
-    for (i, instruction) in program.iter().enumerate() {
-        match instruction {
-            Instruction::JumpIfNonZero(_) => {
-                let start = opening_brackets.pop().unwrap();
-                parsed.push(Instruction::JumpIfNonZero(start));
-                parsed[start] = Instruction::JumpIfZero(i);
-
-                let (pos,s) = move_brackets.pop().unwrap();
-                movetable.push(s);
-                movetable[pos] = s;
-
-                move_brackets.iter_mut().for_each(|(_,t)| *t += 1);
-            },
-
-            Instruction::JumpIfZero(_) => {
-                opening_brackets.push(i);
-                parsed.push(Instruction::JumpIfZero(0));
-
-                movetable.push(0);
-
-                move_brackets.push((movetable.len()-1, 0));
-
-                move_brackets.iter_mut().for_each(|(_,t)| *t += 1);
-            },
-
-            Instruction::Add(count) | Instruction::Sub(count) | Instruction::Left(count) | Instruction::Right(count)=> {
-                parsed.push(*instruction);
-
-                movetable.push(*count as usize);
-                move_brackets.iter_mut().for_each(|(_,t)| *t += *count as usize);
-            }
-
-            Instruction::Scan(_) | Instruction::Clear => {
-                parsed.push(*instruction);
-
-                movetable.push(3);
-                move_brackets.iter_mut().for_each(|(_,t)| *t += 3);
-            }
-
-            _ => {
-                movetable.push(1);
-                move_brackets.iter_mut().for_each(|(_,t)| *t += 1);
-
-                parsed.push(*instruction);
-            }
-        }
-        // println!("{:?}", parsed);
-    }
-
-    (parsed, movetable)
-}
-
-fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
+fn simple_squish(program: Vec<Instruction>, uncompressed_lengths: &mut Vec<usize>) -> Vec<Instruction> {
     let mut parsed = vec![];
+    let mut new_uncompressed: Vec<usize> = vec![];
 
     let chunked: Vec<&[Instruction]> = program.chunk_by(|a, b| discriminant(a) == discriminant(b)).collect();
 
@@ -136,6 +77,7 @@ fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
                 }
             }
             parsed.push(Instruction::Add(amount));
+            new_uncompressed.push(amount as usize);
         } else if discriminant(&chunk[0]) == discriminant(&Instruction::Sub(0)) {
             for instruction in chunk {
                 if let Instruction::Sub(i) = instruction {
@@ -143,6 +85,7 @@ fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
                 }
             }
             parsed.push(Instruction::Sub(amount));
+            new_uncompressed.push(amount as usize);
         } else if discriminant(&chunk[0]) == discriminant(&Instruction::Right(0)) {
             for instruction in chunk {
                 if let Instruction::Right(i) = instruction {
@@ -150,6 +93,7 @@ fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
                 }
             } 
             parsed.push(Instruction::Right(amount));
+            new_uncompressed.push(amount as usize);
         } else if discriminant(&chunk[0]) == discriminant(&Instruction::Left(0)) {
             for instruction in chunk {
                 if let Instruction::Left(i) = instruction {
@@ -157,17 +101,123 @@ fn simple_squish(program: Vec<Instruction>) -> Vec<Instruction> {
                 }
             } 
             parsed.push(Instruction::Left(amount));
+            new_uncompressed.push(amount as usize);
         } else {
             for instruction in chunk {
-                parsed.push(*instruction);
+                parsed.push(instruction.clone());
+                new_uncompressed.push(1);
             }
         }
     }
 
+    *uncompressed_lengths = new_uncompressed;
+
     parsed
 }
 
-fn clear_loop(program: Vec<Instruction>) -> Vec<Instruction>{
+fn find_end(program: &Vec<Instruction>, start: usize) -> Option<usize> {
+    let mut depth = 0;
+    for i in start..program.len() {
+        match program[i] {
+            JumpIfZero(_) => depth += 1,
+            JumpIfNonZero(_) => {
+                depth -= 1;
+                
+                if depth == 0 {
+                    return Some(i)
+                }
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_mult_move(program: &Vec<Instruction>, start: usize, end: usize) -> Option<(usize, usize, HashMap<i8, i8>)> {
+    let body = &program[start+1..end];
+
+    // println!("Body: {:?}", body);
+
+    if body.is_empty() {
+        return None;
+    }
+
+
+    let (first, rest) = body.split_first().unwrap();
+    if first != &Instruction::Sub(1) {
+        return None;
+    }
+
+    let mut offset: i8 = 0;
+    let mut targets: HashMap<i8, i8> = HashMap::new();
+
+    for instr in rest {
+        match instr {
+            Instruction::Right(n) => offset += *n as i8,
+            Instruction::Left(n) => offset -= *n as i8,
+            Instruction::Add(n) => *targets.entry(offset).or_insert(0) += *n as i8,
+            Instruction::Sub(n) => *targets.entry(offset).or_insert(0) -= *n as i8,
+            _ => return None
+        }
+    }
+
+    if offset != 0 {
+        return None;
+    }
+
+    if targets.is_empty() {
+        return None;
+    }
+
+    Some((start, end, targets))
+
+}
+
+fn get_loops(program: Vec<Instruction>) -> Vec<(usize, usize, HashMap<i8, i8>)> {
+    let mut loops = Vec::new();
+
+    for (i, instruction) in program.iter().enumerate() {
+        if let Instruction::JumpIfZero(_) = *instruction {
+            if let Some(end) = find_end(&program, i) {
+                if let Some(mult_loop) = is_mult_move(&program, i, end) {
+                    loops.push(mult_loop);
+                }
+            }
+        }
+    }
+
+    loops
+}
+
+fn mult_move(program: Vec<Instruction>, uncompressed_lengths: &mut Vec<usize>) -> Vec<Instruction> {
+    let mut prog = program.clone();
+
+    let mut loops = get_loops(program);
+
+    if loops.is_empty() {
+        return prog;
+    }
+
+    loops.reverse();
+
+    for l in loops {
+        let mut sort = l.2.iter().map(|i| (*i.0, *i.1)).collect::<Vec<_>>();
+
+        sort.sort_by_key(|f| f.0);
+        sort.reverse();
+
+        prog[l.0] = Instruction::MultMove(sort);
+
+        prog.drain(l.0+1..l.1+1);
+
+        uncompressed_lengths[l.0] = uncompressed_lengths[l.0..l.1+1].iter().sum();
+        uncompressed_lengths.drain(l.0+1..l.1+1);
+    }
+
+    prog
+}
+
+fn clear_loop(program: Vec<Instruction>, uncompressed_lengths: &mut Vec<usize>) -> Vec<Instruction>{
     let mut prog = program.clone(); 
 
     let mut loops: Vec<usize> = program
@@ -184,12 +234,15 @@ fn clear_loop(program: Vec<Instruction>) -> Vec<Instruction>{
     for l in loops {
         prog[l] = Instruction::Clear;
         prog.drain(l+1..l+3);
+
+        uncompressed_lengths[l] = 3;
+        uncompressed_lengths.drain(l+1..l+3);
     }
 
     prog
 }
 
-fn scan_loop(program: Vec<Instruction>) -> Vec<Instruction> {
+fn scan_loop(program: Vec<Instruction>, uncompressed_lengths: &mut Vec<usize>) -> Vec<Instruction> {
     let mut prog = program.clone(); 
 
     let mut loops: Vec<(usize, i8)> = program
@@ -210,7 +263,37 @@ fn scan_loop(program: Vec<Instruction>) -> Vec<Instruction> {
     for (l,dir) in loops {
         prog[l] = Instruction::Scan(dir);
         prog.drain(l+1..l+3);
+
+        uncompressed_lengths[l] = 3;
+        uncompressed_lengths.drain(l+1..l+3);
     }
 
     prog
+}
+
+fn jump_table(program: Vec<Instruction>) -> Vec<Instruction> {
+    let mut parsed: Vec<Instruction> = vec![];
+
+    let mut opening_brackets = vec![];
+
+    for (i, instruction) in program.iter().enumerate() {
+        match instruction {
+            Instruction::JumpIfNonZero(_) => {
+                let start = opening_brackets.pop().unwrap();
+                parsed.push(Instruction::JumpIfNonZero(start));
+                parsed[start] = Instruction::JumpIfZero(i);
+            },
+
+            Instruction::JumpIfZero(_) => {
+                opening_brackets.push(i);
+                parsed.push(Instruction::JumpIfZero(0));
+            },
+
+            _ => {
+                parsed.push(instruction.clone());
+            }
+        }
+    }
+
+    parsed
 }

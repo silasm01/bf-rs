@@ -22,6 +22,8 @@ pub enum ThreadState {
 pub struct Handler {
     snap: Sender<Snapshot>,
     cmd: Receiver<Command>,
+    pub program: String,
+    pub uncompressed_lengths: Vec<usize>,
     pub interpreter: Interpreter,
     pub state: ThreadState
 }
@@ -31,6 +33,8 @@ impl Handler {
         Self {
             snap,
             cmd,
+            program: "".to_string(),
+            uncompressed_lengths: vec![],
             interpreter,
             state: Paused
         }
@@ -56,7 +60,8 @@ impl Handler {
                 }
             }
             Command::LoadProgram(program) => {
-                self.interpreter.load_program(&program);
+                self.uncompressed_lengths = self.interpreter.load_program(&program);
+                self.program = program.clone();
 
                 self.snap.send(Snapshot::from(self.deref())).ok();
             }
@@ -110,8 +115,10 @@ fn interpreter_thread(cmd_rx: Receiver<Command>, snap_tx: Sender<Snapshot>) {
                 handler.handle_cmd(cmd);
             }
 
-            for _ in 0..30_000_000 {
-                handler.interpreter.step();
+            for _ in 0..30_000_0 {
+                if handler.interpreter.mode == InterpreterMode::Running {
+                    handler.interpreter.step_inner();
+                }
             }
 
             handler.snap.send(Snapshot::from(&handler)).ok();

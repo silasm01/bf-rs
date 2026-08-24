@@ -20,3 +20,6 @@ harness = false
 [features]
 default = ["bench-internals"]
 bench-internals = []
+
+[lints]
+workspace = true

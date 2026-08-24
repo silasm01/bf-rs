@@ -26,15 +26,47 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
 
     // ── Program panel ──
     {
-        let prog_bytes = snapshot.program.as_bytes();
+        let mut t = snapshot.program.clone();
+        t.retain(|f| !f.is_whitespace());
+        let prog_bytes = t.as_bytes();
 
-        let start = snapshot.pc.saturating_sub(30);
-        let end = (snapshot.pc + 50).min(prog_bytes.len());
+        // let start = snapshot.pc.saturating_sub(30);
+        // let end = (snapshot.pc + 50).min(prog_bytes.len());
+        let mut current: usize = 0;
+        
+        snapshot.uncompressed_lengths.iter().enumerate().for_each(|(i,f)| {
+            if i < snapshot.pc {
+                current += f
+            }
+        });
+
+        let mut start: usize = current;
+
+        let mut start_lengths = snapshot.uncompressed_lengths[0..snapshot.pc].to_vec();
+        start_lengths.reverse();
+
+        start_lengths.iter().for_each(|f| {
+            if start+60 > current {
+                start -= f;
+            }
+        });
+
+        let mut end: usize = current;
+
+        let end_lengths = snapshot.uncompressed_lengths[snapshot.pc..snapshot.uncompressed_lengths.len()].to_vec();
+
+        end_lengths.iter().for_each(|f| {
+            if end < current+60 {
+                end += f
+            }
+        });
 
         let spans: Vec<Span> = (start..end)
             .map(|i| {
                 let ch = prog_bytes[i] as char;
-                if i == snapshot.pc {
+
+                // if i == snapshot.pc {
+                if i == current {
                     Span::styled(
                         format!("{}", ch),
                         Style::default()
@@ -42,7 +74,7 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
                             .bg(Color::Red)
                             .add_modifier(Modifier::BOLD),
                     )
-                } else if i < snapshot.pc {
+                } else if i < current {
                     Span::styled(format!("{}", ch), Style::default().fg(Color::DarkGray))
                 } else {
                     Span::styled(format!("{}", ch), Style::default().fg(Color::Gray))
@@ -51,8 +83,18 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
             .collect();
 
         let line = Line::from(spans);
+        let current_line = Line::from(Span::raw(format!("{:?}", snapshot.parsed_program[snapshot.pc.min(snapshot.parsed_program.len()-1)])));
+        // let amount = Line::from(Span::raw(format!("{:?}", snapshot.uncompressed_lengths[snapshot.pc])));
+        let amount = Line::from(Span::raw(format!("{:?}", current)));
+
+        let text = vec![
+            line,
+            current_line,
+            amount
+        ];
+
         let para =
-            Paragraph::new(line).block(Block::default().borders(Borders::ALL).title(" program "));
+            Paragraph::new(text).block(Block::default().borders(Borders::ALL).title(" program "));
         frame.render_widget(para, outer[0]);
     }
 
@@ -106,10 +148,17 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
             })
             .collect();
 
+        let index_spans: Vec<Span> = (start..end)
+            .flat_map(|i| {
+                vec![Span::raw(format!("{:^6}", i))]
+            })
+            .collect();
+
         let text = vec![
             Line::from(val_spans),
             Line::from(char_spans),
             Line::from(ptr_spans),
+            Line::from(index_spans),
         ];
 
         let para =
@@ -125,23 +174,6 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
             InterpreterStatus::Finished => Color::Yellow,
             InterpreterStatus::WaitingForInput => Color::Red,
         };
-
-        // // Speed pips
-        // let pips: String = (0..SPEEDS.len())
-        //     .map(|i| if i <= snapshot.speed_idx { "█" } else { "░" })
-        //     .collect::<Vec<_>>()
-        //     .join("");
-
-        // let loop_stack: String = if snapshot.loops.is_empty() {
-        //     "  empty".to_string()
-        // } else {
-        //     snapshot
-        //         .loops
-        //         .iter()
-        //         .map(|p| format!("  → [{}]", p))
-        //         .collect::<Vec<_>>()
-        //         .join("\n")
-        // };
 
         let input_queue: String = if snapshot.input_queue.is_empty() {
             "  empty".to_string()
@@ -176,13 +208,6 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
                     Style::default().fg(Color::White),
                 ),
             ]),
-            // Line::from(vec![
-            //     Span::styled("cell   ", Style::default().fg(Color::DarkGray)),
-            //     Span::styled(
-            //         format!("{}", snapshot.tape[snapshot.pointer]),
-            //         Style::default().fg(Color::White),
-            //     ),
-            // ]),
             Line::from(vec![
                 Span::styled("steps  ", Style::default().fg(Color::DarkGray)),
                 Span::styled(
@@ -190,18 +215,6 @@ pub(crate) fn draw(frame: &mut Frame, snapshot: &Snapshot) {
                     Style::default().fg(Color::White),
                 ),
             ]),
-            // Line::from(""),
-            // // Line::from(vec![
-            // //     Span::styled("speed  ", Style::default().fg(Color::DarkGray)),
-            // //     Span::styled(pips, Style::default().fg(Color::Cyan)),
-            // // ]),
-            // Line::from(vec![
-            //     Span::raw("       "),
-            //     Span::styled(snapshot.speed_label(), Style::default().fg(Color::DarkGray)),
-            // ]),
-            // Line::from(""),
-            // Line::from(Span::styled("loops", Style::default().fg(Color::DarkGray))),
-            // Line::from(Span::styled(loop_stack, Style::default().fg(Color::Gray))),
             Line::from(""),
             Line::from(Span::styled(
                 "Input Queue:",

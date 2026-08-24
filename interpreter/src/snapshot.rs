@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::{threaded::Handler};
+use crate::{parser::Instruction, threaded::Handler};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum InterpreterStatus {
@@ -27,6 +27,8 @@ pub struct Snapshot {
     pub pointer: usize,
     pub pc: usize,
     pub program: String,
+    pub parsed_program: Vec<Instruction>,
+    pub uncompressed_lengths: Vec<usize>,
     pub mode: InterpreterStatus,
     pub output: Vec<u8>,
     pub input_queue: VecDeque<u8>,
@@ -38,8 +40,10 @@ impl From<&Handler> for Snapshot {
         Snapshot {
             tape: value.interpreter.tape.clone(),
             pointer: value.interpreter.pointer,
-            pc: value.interpreter.pc,
-            program: value.interpreter.program.clone(),
+            pc: value.interpreter.parsed_pc,
+            program: value.program.clone(),
+            parsed_program: value.interpreter.parsed_program.clone(),
+            uncompressed_lengths: value.uncompressed_lengths.clone(),
             mode: value.status(),
             output: value.interpreter.output.clone(),
             input_queue: value.interpreter.input_queue.clone(),
