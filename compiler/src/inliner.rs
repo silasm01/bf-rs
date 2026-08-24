@@ -1,19 +1,35 @@
-use std::{iter::zip, mem::discriminant};
+use std::{collections::HashMap, iter::zip, mem::discriminant};
 
 use crate::{
-    lexer::Token,
-    parser::{
-        Expression::{self, Call},
-        Program,
-        Statement::{self},
-    },
+    CompilerState, parser::{
+        Expression::{self, Call}, ParsedPiece, Statement::{self},
+    }, symtab::SymbolState,
 };
 
 const BUILTINS: [&str; 2] = ["print", "input"];
 
-impl<I: Iterator<Item = Token> + Clone> Program<I> {
-    pub fn inline(&mut self) {
-        let mut statements = self.statements.clone();
+pub type InlinedPiece = ParsedPiece;
+
+pub struct InlinerState {
+    pub parsed: Vec<ParsedPiece>,
+    pub functions: Vec<Statement>,
+    pub inlined_statements: Vec<InlinedPiece>,
+    pub counter: usize,
+    pub renamed_locals: HashMap<String, String>
+}
+
+impl InlinerState {
+    pub fn next(&mut self) -> CompilerState {
+        CompilerState::Symtab(SymbolState {
+            inlined: self.inlined_statements.clone(),
+            offsets: HashMap::new(),
+            current: 0,
+            highwater: 0,
+        })
+    }
+
+    pub fn run(&mut self) {
+        let mut statements = self.parsed.clone();
         for stmt in &mut statements {
             let t = self.inline_statement(stmt).unwrap();
 
@@ -21,27 +37,25 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
         }
     }
 
-    pub fn inline_statement(&mut self, statement: &mut Statement) -> Option<Statement> {
-        match statement {
-            Statement::Let(i, expression) => Some(Statement::Let(
+    pub fn inline_statement(&mut self, statement: &mut InlinedPiece) -> Option<InlinedPiece> {
+        match statement.statement.clone() {
+            Statement::Let(i, mut expression) => Some(InlinedPiece{statement: Statement::Let(
                 i.clone(),
-                self.inline_expression(expression),
-            )),
-            Statement::Assign(i, expression) => Some(Statement::Assign(
+                self.inline_expression(&mut expression),
+            ), span: statement.span.clone()}),
+            Statement::Assign(i, mut expression) => Some(InlinedPiece{statement: Statement::Assign(
                 i.clone(),
-                self.inline_expression(expression),
-            )),
-            Statement::If(expression, statements, statements1) => {
-                // println!("Going through if: {:?}", statements1);
-                
-                let expr = self.inline_expression(expression);
+                self.inline_expression(&mut expression),
+            ), span: statement.span.clone()}),
+            Statement::If(mut expression, mut statements, statements1) => {
+                let expr = self.inline_expression(&mut expression);
                 let mut expr1 = vec![];
                 let mut expr2 = Some(vec![]);
 
                 statements
                     .iter_mut()
                     .for_each(|stmt| expr1.push(self.inline_statement(stmt).unwrap()));
-                if let Some(stmts) = statements1 {
+                if let Some(mut stmts) = statements1 {
                     stmts.iter_mut().for_each(|stmt| {
                         expr2
                             .as_mut()
@@ -51,26 +65,25 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
                 };
 
                 if expr2.clone().unwrap().is_empty() {
-                    // println!("This shit empty");
                     expr2 = None;
                 }
 
-                Some(Statement::If(expr, expr1, expr2))
+                Some(InlinedPiece{statement: Statement::If(expr, expr1, expr2), span: statement.span.clone()})
             }
-            Statement::While(expression, statements) => {
-                let expr = self.inline_expression(expression);
+            Statement::While(mut expression, mut statements) => {
+                let expr = self.inline_expression(&mut expression);
                 let mut expr1 = vec![];
                 statements
                     .iter_mut()
                     .for_each(|stmt| expr1.push(self.inline_statement(stmt).unwrap()));
 
-                Some(Statement::While(expr, expr1))
+                Some(InlinedPiece{statement: Statement::While(expr, expr1), span: statement.span.clone()})
             }
-            Statement::ExpressionStatement(expression) => Some(Statement::ExpressionStatement(
-                self.inline_expression(expression),
-            )),
-            Statement::Return(expression) => {
-                Some(Statement::Return(self.inline_expression(expression)))
+            Statement::ExpressionStatement(mut expression) => Some( InlinedPiece{ statement: Statement::ExpressionStatement(
+                self.inline_expression(&mut expression),
+            ), span: statement.span.clone() }),
+            Statement::Return(mut expression) => {
+                Some(InlinedPiece{ statement: Statement::Return(self.inline_expression(&mut expression)), span: statement.span.clone()})
             }
             Statement::FnDeclare(_, _, _) => panic!("No FnDeclares should be left"),
         }
@@ -87,15 +100,12 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
             ),
             Expression::Call(name, expressions) => {
                 if !BUILTINS.contains(&name.as_str()) {
-                    // println!("Hit Call at: {:?}", expressions);
-
                     let func = self
                         .functions
                         .iter()
                         .find(|x| match x {
                             Statement::FnDeclare(name1, _, _) => {
                                 if name == name1 {
-                                    // println!("Found it: {:?}", name);
                                     true
                                 } else {
                                     false
@@ -140,22 +150,22 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
     pub fn replace_statement(
         &mut self,
-        statement: &Statement,
+        statement: &ParsedPiece,
         params: Vec<String>,
         values: Vec<Expression>,
-    ) -> Statement {
-        let wrapped = match statement {
+    ) -> ParsedPiece {
+        let wrapped = match &statement.statement {
             Statement::FnDeclare(_, _, _) => None,
             Statement::Let(i, expression) => Some(Statement::Let(
                 i.clone(),
-                self.replace_expression(expression, params, values),
+                self.replace_expression(&expression, params, values),
             )),
             Statement::Assign(i, expression) => Some(Statement::Assign(
                 i.clone(),
-                self.replace_expression(expression, params, values),
+                self.replace_expression(&expression, params, values),
             )),
             Statement::If(expression, statements, statements1) => Some(Statement::If(
-                self.replace_expression(expression, params.clone(), values.clone()),
+                self.replace_expression(&expression, params.clone(), values.clone()),
                 statements
                     .iter()
                     .map(|s| self.replace_statement(&s.clone(), params.clone(), values.clone()))
@@ -170,24 +180,24 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
                 ),
             )),
             Statement::While(expression, statements) => Some(Statement::While(
-                self.replace_expression(expression, params.clone(), values.clone()),
+                self.replace_expression(&expression, params.clone(), values.clone()),
                 statements
                     .iter()
                     .map(|s| self.replace_statement(&s.clone(), params.clone(), values.clone()))
                     .collect(),
             )),
             Statement::ExpressionStatement(expression) => Some(Statement::ExpressionStatement(
-                self.replace_expression(expression, params, values),
+                self.replace_expression(&expression, params, values),
             )),
             Statement::Return(expression) => Some(Statement::Return(
-                self.replace_expression(expression, params, values),
+                self.replace_expression(&expression, params, values),
             )),
         };
 
         if wrapped == None {
             statement.clone()
         } else {
-            wrapped.unwrap()
+            ParsedPiece { statement: wrapped.unwrap(), span: statement.span.clone() }
         }
     }
 
@@ -202,14 +212,10 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
             Expression::Ident(i) => {
                 let mut result = None;
                 zip(params, values).for_each(|(x, y)| {
-                    // println!("Running with: {}, {:?}", x, y);
                     if *i == x {
                         match y {
                             Expression::Ident(l) => {
-                                // println!("Hit with: {}", l);
                                 result = Some(Expression::Ident(l))
-                                // result = Some(Expression::Ident(format!("__t{}", self.counter)));
-                                // self.counter += 1;
                             }
                             Expression::IntLit(l) => result = Some(Expression::IntLit(l)),
                             Expression::Call(l, y) => result = Some(Expression::Call(l, y)),
@@ -217,8 +223,6 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
                         }
                     }
                 });
-
-                // println!("Overriding {}, with {:?}", i, result);
 
                 if discriminant(&result.clone().unwrap_or(Expression::Ident(i.clone())))
                     == discriminant(&Expression::Call(String::new(), vec![]))
@@ -255,8 +259,8 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
         }
     }
 
-    fn rename_locals_statement(&mut self, statement: Statement) -> Statement {
-        match statement {
+    fn rename_locals_statement(&mut self, statement: ParsedPiece) -> ParsedPiece {
+        ParsedPiece { statement: match statement.statement {
             Statement::FnDeclare(_, _, _) => panic!(),
             Statement::Let(name, expression) => Statement::Let(
                 {
@@ -302,7 +306,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
             Statement::Return(expression) => {
                 Statement::Return(self.rename_locals_expression(expression))
             }
-        }
+        }, span: statement.span }
     }
 
     fn rename_locals_expression(&mut self, expression: Expression) -> Expression {

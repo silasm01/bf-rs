@@ -1,5 +1,7 @@
 use std::iter::Peekable;
 
+use crate::{CompilerState, parser::ParserState};
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Token {
     // Keywords
@@ -37,158 +39,220 @@ pub enum Token {
     Eof,
 }
 
-pub fn lex(program: String) -> Vec<Token> {
-    let mut peek_program = program.chars().peekable();
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
 
-    let mut lexed: Vec<Token> = vec![];
+#[derive(Debug, Clone)]
+pub struct Piece {
+    pub token: Token,
+    pub span: Span,
+}
 
-    loop {
-        let token: Option<Token> = match peek_program.peek() {
-            Some('/') => lex_comment(&mut peek_program),
-            Some(c) if c.is_ascii_digit() => lex_number(&mut peek_program),
-            Some(c) if c.is_alphabetic() || *c == '_' => lex_ident_keyword(&mut peek_program),
+pub struct LexerState {
+    program: String,
+    pos: usize,
+    pub lexed: Vec<Piece>
+}
 
-            Some('+') => {
-                peek_program.next();
-                Some(Token::Plus)
-            }
-            Some('-') => {
-                peek_program.next();
-                Some(Token::Minus)
-            }
-            Some('*') => {
-                peek_program.next();
-                Some(Token::Star)
-            }
-            Some(',') => {
-                peek_program.next();
-                Some(Token::Comma)
-            }
-            Some('=') => {
-                peek_program.next();
-                if *peek_program.peek().unwrap() == '=' {
-                    peek_program.next();
+impl LexerState {
+    pub fn new(program: String) -> Self {
+        Self { program, pos: 0, lexed: vec![] }
+    }
 
-                    Some(Token::Eq)
-                } else {
-                    Some(Token::Assign)
+    pub fn next(&self) -> CompilerState {
+        // let t: Vec<Token> = self.lexed.iter().map(|f| f.token.clone()).collect();
+        CompilerState::Parser(ParserState { tokens: self.lexed.clone().into_iter().peekable(), parsed: vec![], functions: vec![] })
+    }
+
+    fn lex_comment(&mut self, peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Piece> {
+        peek_program.next();
+        self.pos += 1;
+        if peek_program.peek().unwrap() == &'/' {
+            peek_program.next();
+            self.pos += 1;
+            while peek_program.peek().unwrap() != &'\n' {
+                peek_program.next();
+                self.pos += 1;
+
+                if peek_program.peek() == None {
+                    return None;
                 }
             }
-            Some('!') => {
-                peek_program.next();
-                if *peek_program.peek().unwrap() == '=' {
-                    peek_program.next();
+        }
 
-                    Some(Token::Neq)
-                } else {
+        None
+    }
+
+    pub fn lex_number(&mut self, peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Piece> {
+        let start = self.pos;
+        let mut number: u32 = 0;
+        while peek_program.peek().unwrap().is_ascii_digit() {
+            number *= 10;
+            number += peek_program.peek().unwrap().to_digit(10).unwrap();
+            peek_program.next();
+            self.pos += 1;
+        }
+
+        let end = self.pos;
+
+        Some(Piece {token: Token::IntLit(number), span: Span { start, end }})
+    }
+    
+    fn lex_ident_keyword(&mut self, peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Piece> {
+        let mut text: String = String::new();
+
+        let start = self.pos;
+
+        while peek_program.peek().unwrap().is_alphanumeric() || *peek_program.peek().unwrap() == '_' {
+            text.push(*peek_program.peek().unwrap());
+            peek_program.next();
+            self.pos += 1;
+        }
+
+        let end = self.pos;
+
+        Some(Piece { token: match text.as_str() {
+            "let" => Token::Let,
+            "if" => Token::If,
+            "while" => Token::While,
+            "fn" => Token::Fn,
+            "else" => Token::Else,
+            "return" => Token::Return,
+            _ => Token::Ident(text),
+        }, span: Span { start, end } })
+    }
+
+    pub fn run(&mut self) {
+        let program = self.program.clone();
+        let mut peek_program = program.chars().peekable();
+
+        let mut lexed: Vec<Piece> = vec![];
+
+        loop {
+            let piece: Option<Piece> = match peek_program.peek() {
+                Some('/') => self.lex_comment(&mut peek_program),
+                Some(c) if c.is_ascii_digit() => self.lex_number(&mut peek_program),
+                Some(c) if c.is_alphabetic() || *c == '_' => self.lex_ident_keyword(&mut peek_program),
+
+                Some('+') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::Plus, span: Span { start: self.pos-1, end: self.pos } })
+                },
+                Some('-') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::Minus, span: Span { start: self.pos-1, end: self.pos } })
+                },
+                Some('*') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::Star, span: Span { start: self.pos-1, end: self.pos } })
+                },
+                Some(',') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::Comma, span: Span { start: self.pos-1, end: self.pos } })
+                },
+                Some('=') => {
+                    let start = self.pos;
+                    peek_program.next();
+                    if *peek_program.peek().unwrap() == '=' {
+                        peek_program.next();
+                        self.pos += 1;
+
+                        Some(Piece { token: Token::Eq, span: Span { start, end: self.pos } })
+                    } else {
+                        Some(Piece { token: Token::Assign, span: Span { start, end: start+1 } })
+                    }
+                }
+                Some('!') => {
+                    let start = self.pos;
+                    peek_program.next();
+                    self.pos += 1;
+                    if *peek_program.peek().unwrap() == '=' {
+                        peek_program.next();
+                        self.pos += 1;
+
+                        Some(Piece { token: Token::Neq, span: Span { start, end: self.pos } })
+                    } else {
+                        None
+                    }
+                }
+                Some('<') => {
+                    let start = self.pos;
+                    peek_program.next();
+                    self.pos += 1;
+                    if *peek_program.peek().unwrap() == '=' {
+                        peek_program.next();
+                        self.pos += 1;
+
+                        Some(Piece { token: Token::Lte, span: Span { start, end: self.pos } })
+                    } else {
+                        Some(Piece { token: Token::Lt, span: Span { start, end: self.pos } })
+                    }
+                }
+                Some('>') => {
+                    let start = self.pos;
+                    peek_program.next();
+                    self.pos += 1;
+                    if *peek_program.peek().unwrap() == '=' {
+                        peek_program.next();
+                        self.pos += 1;
+
+                        Some(Piece { token: Token::Gte, span: Span { start, end: self.pos } })
+
+                    } else {
+                        Some(Piece { token: Token::Lt, span: Span { start, end: self.pos } })
+                    }
+                }
+                Some('(') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::LParen, span: Span { start: self.pos-1, end: self.pos } })
+                }
+                Some(')') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::RParen, span: Span { start: self.pos-1, end: self.pos } })
+                }
+                Some('{') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::LBrace, span: Span { start: self.pos-1, end: self.pos } })
+                }
+                Some('}') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::RBrace, span: Span { start: self.pos-1, end: self.pos } })
+                }
+                Some(';') => {
+                    peek_program.next();
+                    self.pos += 1;
+                    Some(Piece { token: Token::Semi, span: Span { start: self.pos-1, end: self.pos } })
+                }
+                None => Some(Piece { token: Token::Eof, span: Span { start: self.pos, end: self.pos } }),
+                _ => {
+                    // println!("ERRORED: {:?}", peek_program.peek().unwrap());
+                    peek_program.next();
+                    self.pos += 1;
                     None
                 }
-            }
-            Some('<') => {
-                peek_program.next();
-                if *peek_program.peek().unwrap() == '=' {
-                    peek_program.next();
+            };
 
-                    Some(Token::Lte)
-                } else {
-                    Some(Token::Lt)
+            if let Some(pie) = piece {
+                if pie.token == Token::Eof {
+                    lexed.push(pie);
+                    self.lexed = lexed;
+
+                    return;
                 }
-            }
-            Some('>') => {
-                peek_program.next();
-                if *peek_program.peek().unwrap() == '=' {
-                    peek_program.next();
 
-                    Some(Token::Gte)
-                } else {
-                    Some(Token::Gt)
-                }
-            }
-            Some('(') => {
-                peek_program.next();
-                Some(Token::LParen)
-            }
-            Some(')') => {
-                peek_program.next();
-                Some(Token::RParen)
-            }
-            Some('{') => {
-                peek_program.next();
-                Some(Token::LBrace)
-            }
-            Some('}') => {
-                peek_program.next();
-                Some(Token::RBrace)
-            }
-            Some(';') => {
-                peek_program.next();
-                Some(Token::Semi)
-            }
-
-            None => Some(Token::Eof),
-
-            _ => {
-                // println!("ERRORED: {:?}", peek_program.peek().unwrap());
-                peek_program.next();
-                None
-            }
-        };
-
-        if let Some(tok) = token {
-            if tok == Token::Eof {
-                lexed.push(tok);
-                return lexed;
-            }
-
-            // println!("Lexed:  {:?}", lexed);
-
-            lexed.push(tok);
-        }
-    }
-}
-
-fn lex_comment(peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Token> {
-    peek_program.next();
-    if peek_program.peek().unwrap() == &'/' {
-        peek_program.next();
-        while peek_program.peek().unwrap() != &'\n' {
-            peek_program.next();
-
-            if peek_program.peek() == None {
-                return None;
+                lexed.push(pie);
             }
         }
     }
-
-    None
-}
-
-fn lex_number(peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Token> {
-    let mut number: u32 = 0;
-    while peek_program.peek().unwrap().is_ascii_digit() {
-        number *= 10;
-        number += peek_program.peek().unwrap().to_digit(10).unwrap();
-        peek_program.next();
-    }
-
-    Some(Token::IntLit(number))
-}
-
-fn lex_ident_keyword(peek_program: &mut Peekable<impl Iterator<Item = char>>) -> Option<Token> {
-    let mut text: String = String::new();
-
-    while peek_program.peek().unwrap().is_alphanumeric() || *peek_program.peek().unwrap() == '_' {
-        text.push(*peek_program.peek().unwrap());
-        peek_program.next();
-    }
-
-    Some(match text.as_str() {
-        "let" => Token::Let,
-        "if" => Token::If,
-        "while" => Token::While,
-        "fn" => Token::Fn,
-        "else" => Token::Else,
-        "return" => Token::Return,
-        _ => Token::Ident(text),
-    })
 }

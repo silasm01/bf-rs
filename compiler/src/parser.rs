@@ -11,15 +11,19 @@
 
 use std::{collections::HashMap, iter::Peekable, mem::discriminant, vec};
 
-use crate::lexer::Token::{self};
+use crate::{
+    CompilerState, inliner::InlinerState, lexer::{
+        Piece, Span, Token::{self},
+    },
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
-    FnDeclare(String, Vec<String>, Vec<Statement>),
+    FnDeclare(String, Vec<String>, Vec<ParsedPiece>),
     Let(String, Expression),
     Assign(String, Expression),
-    If(Expression, Vec<Statement>, Option<Vec<Statement>>),
-    While(Expression, Vec<Statement>),
+    If(Expression, Vec<ParsedPiece>, Option<Vec<ParsedPiece>>),
+    While(Expression, Vec<ParsedPiece>),
     ExpressionStatement(Expression),
     Return(Expression),
 }
@@ -30,7 +34,7 @@ pub enum Expression {
     Ident(String),
     Binary(BinOp, Box<Expression>, Box<Expression>),
     Call(String, Vec<Expression>),
-    Block(Vec<Statement>)
+    Block(Vec<ParsedPiece>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,89 +50,111 @@ pub enum BinOp {
     Neq,
 }
 
-pub struct Program<I: Iterator<Item = Token> + Clone> {
-    pub tokens: Peekable<I>,
-    pub functions: Vec<Statement>,
-    pub statements: Vec<Statement>,
-    pub inlined_statements: Vec<Statement>,
-    pub counter: usize,
-    pub renamed_locals: HashMap<String, String>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedPiece {
+    pub statement: Statement,
+    pub span: Span
 }
 
-impl<I: Iterator<Item = Token> + Clone> Program<I> {
+#[derive(Debug, Clone)]
+pub struct ParserState {
+    pub tokens: Peekable<std::vec::IntoIter<Piece>>,
+    pub parsed: Vec<ParsedPiece>,
+    pub functions: Vec<Statement>,
+}
+
+impl ParserState {
+    pub fn next(&self) -> CompilerState {
+        CompilerState::Inliner(InlinerState {
+            parsed: self.parsed.clone(),
+            functions: self.functions.clone(),
+            inlined_statements: vec![],
+            counter: 0,
+            renamed_locals: HashMap::new()
+        })
+    }
+
     fn expect(&mut self, t: Token) {
-        if *self.tokens.peek().unwrap() != t {
-            panic!("expected {:?}, got {:?}", t, self.tokens.peek());
+        if self.tokens.peek().unwrap().token != t {
+            panic!(
+                "expected {:?}, got {:?}",
+                t,
+                self.tokens.peek().unwrap().token
+            );
         }
         self.tokens.next();
     }
 
-    pub fn parse(&mut self) {
-        while self.tokens.peek().unwrap() != &Token::Eof {
+    pub fn run(&mut self) {
+        while self.tokens.peek().unwrap().token != Token::Eof {
             let t = self.parse_statement().unwrap().clone();
-            // println!("Full statement: {:?}", t);
 
-            if discriminant(&t) == discriminant(&Statement::FnDeclare(String::from(""), vec![], vec![])) {
-                self.functions.push(t);
+            if discriminant(&t.statement)
+                == discriminant(&Statement::FnDeclare(String::from(""), vec![], vec![]))
+            {
+                self.functions.push(t.statement);
             } else {
-                self.statements.push(t);
+                self.parsed.push(t);
             }
-
         }
-
-        // println!("Functions: {:?}", self.functions);
-        // println!("Statements{:?}", self.statements);
-
     }
 
-    fn parse_statement(&mut self) -> Option<Statement> {
-        match self.tokens.peek() {
-            None => return None,
+    pub fn parse_statement(&mut self) -> Option<ParsedPiece> {
+        if let Some(piece) = self.tokens.peek() {
+            let start = piece.span.start;
 
-            Some(Token::Let) => self.parse_let(),
-            Some(Token::If) => self.parse_if(),
-            Some(Token::While) => self.parse_while(),
-            Some(Token::Fn) => self.parse_fn(),
-            Some(Token::Return) => self.parse_return(),
+            let t = match &piece.token {
+                Token::Let => self.parse_let(),
+                Token::If => self.parse_if(),
+                Token::While => self.parse_while(),
+                Token::Fn => self.parse_fn(),
+                Token::Return => self.parse_return(),
 
-            Some(Token::Ident(_)) => {
-                // let t = self.tokens.next().unwrap();
+                Token::Ident(_) => {
+                    let mut temp = self.tokens.clone();
 
-                let mut temp = self.tokens.clone();
+                    temp.next();
 
-                temp.next();
-
-                if temp.peek().unwrap() == &Token::Assign {
-                    self.parse_assign()
-                } else {
-                    self.parse_expressions_statement()
+                    if temp.peek().unwrap().token == Token::Assign {
+                        self.parse_assign()
+                    } else {
+                        self.parse_expressions_statement()
+                    }
                 }
-            },
 
-            Some(Token::Eof) => None,
+                Token::Eof => None,
 
-            t => panic!("NOT CORRECT: {:?}", t)
+                t => panic!("NOT CORRECT: {:?}", t),
+            };
+
+            let end = self.tokens.peek().unwrap().span.start-1;
+
+            Some(ParsedPiece { statement: t.unwrap(), span: Span { start, end } })
+        } else {
+            None
         }
     }
 
     fn parse_expression(&mut self) -> Expression {
         let mut left = self.parse_term();
         loop {
-            let op = match self.tokens.peek() {
-                Some(Token::Lt) => BinOp::Lt,
-                Some(Token::Lte) => BinOp::Lte,
-                Some(Token::Gt) => BinOp::Gt,
-                Some(Token::Gte) => BinOp::Gte,
-                Some(Token::Eq) => BinOp::Eq,
-                Some(Token::Neq) => BinOp::Neq,
-                _ => break,
+            let op = if let Some(piece) = self.tokens.peek() {
+                match piece.token {
+                    Token::Lt => BinOp::Lt,
+                    Token::Lte => BinOp::Lte,
+                    Token::Gt => BinOp::Gt,
+                    Token::Gte => BinOp::Gte,
+                    Token::Eq => BinOp::Eq,
+                    Token::Neq => BinOp::Neq,
+                    _ => break,
+                }
+            } else {
+                break;
             };
             self.tokens.next();
             let right = self.parse_term();
             left = Expression::Binary(op, Box::new(left), Box::new(right));
         }
-
-        // println!("Left: {:?}", left);
 
         left
     }
@@ -136,7 +162,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
     fn parse_term(&mut self) -> Expression {
         let mut left = self.parse_factor();
         loop {
-            let op = match self.tokens.peek().unwrap() {
+            let op = match self.tokens.peek().unwrap().token {
                 Token::Plus => BinOp::Add,
                 Token::Minus => BinOp::Sub,
                 _ => break,
@@ -150,7 +176,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
     fn parse_factor(&mut self) -> Expression {
         let mut left = self.parse_primary();
-        while *self.tokens.peek().unwrap() == Token::Star {
+        while self.tokens.peek().unwrap().token == Token::Star {
             self.tokens.next();
             let right = self.parse_primary();
             left = Expression::Binary(BinOp::Mul, Box::new(left), Box::new(right));
@@ -159,15 +185,15 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
     }
 
     fn parse_primary(&mut self) -> Expression {
-        match self.tokens.next().unwrap() {
+        match self.tokens.next().unwrap().token {
             Token::IntLit(n) => Expression::IntLit(n),
             Token::Ident(name) => {
-                if *self.tokens.peek().unwrap() == Token::LParen {
+                if self.tokens.peek().unwrap().token == Token::LParen {
                     self.tokens.next();
                     let mut args = vec![];
-                    if *self.tokens.peek().unwrap() != Token::RParen {
+                    if self.tokens.peek().unwrap().token != Token::RParen {
                         args.push(self.parse_expression());
-                        while *self.tokens.peek().unwrap() == Token::Comma {
+                        while self.tokens.peek().unwrap().token == Token::Comma {
                             self.tokens.next();
                             args.push(self.parse_expression());
                         }
@@ -189,7 +215,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
     fn parse_let(&mut self) -> Option<Statement> {
         self.expect(Token::Let);
-        let name = match self.tokens.next().unwrap() {
+        let name = match self.tokens.next().unwrap().token {
             Token::Ident(n) => n,
             t => panic!("expected ident, got {:?}", t),
         };
@@ -211,7 +237,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
         let mut if_statement = vec![];
 
-        while *self.tokens.peek().unwrap() != Token::RBrace {
+        while self.tokens.peek().unwrap().token != Token::RBrace {
             if_statement.push(self.parse_statement().unwrap());
         }
 
@@ -219,12 +245,12 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
         self.tokens.next();
 
-        if *self.tokens.peek().unwrap() == Token::Else {
+        if self.tokens.peek().unwrap().token == Token::Else {
             self.tokens.next();
             self.expect(Token::LBrace);
             else_statement = Some(vec![]);
 
-            while *self.tokens.peek().unwrap() != Token::RBrace {
+            while self.tokens.peek().unwrap().token != Token::RBrace {
                 else_statement
                     .as_mut()
                     .map(|v| v.push(self.parse_statement().unwrap()));
@@ -232,8 +258,6 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
         }
 
         self.expect(Token::RBrace);
-
-        // println!("Stat: {:?}", Statement::If(expr.clone(), if_statement.clone(), else_statement));
 
         Some(Statement::If(expr, if_statement, else_statement))
     }
@@ -249,41 +273,34 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
         let mut statements = vec![];
 
-        while *self.tokens.peek().unwrap() != Token::RBrace {
+        while self.tokens.peek().unwrap().token != Token::RBrace {
             statements.push(self.parse_statement().unwrap());
         }
 
         self.expect(Token::RBrace);
-
-        // println!("While: {:?}", Statement::While(condition.clone(), statements.clone()));
 
         Some(Statement::While(condition, statements))
     }
 
     fn parse_fn(&mut self) -> Option<Statement> {
         self.expect(Token::Fn);
-        // println!("Peek:");
 
-
-        let name = match self.tokens.next().unwrap() {
+        let name = match self.tokens.next().unwrap().token {
             Token::Ident(t) => t,
-            t => panic!("expected identifier, got {:?}", t)
+            t => panic!("expected identifier, got {:?}", t),
         };
-        // println!("Peek:");
 
         self.expect(Token::LParen);
 
         let mut params = vec![];
 
-        while *self.tokens.peek().unwrap() != Token::RParen {
-            // println!("Peek: {:?}", self.tokens.peek());
-
-            params.push(match self.tokens.next().unwrap() {
+        while self.tokens.peek().unwrap().token != Token::RParen {
+            params.push(match self.tokens.next().unwrap().token {
                 Token::Ident(t) => t,
-                t => panic!("expected identifier, got {:?}", t)
+                t => panic!("expected identifier, got {:?}", t),
             });
 
-            if *self.tokens.peek().unwrap() == Token::Comma {
+            if self.tokens.peek().unwrap().token == Token::Comma {
                 self.tokens.next();
             }
         }
@@ -293,7 +310,7 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
         let mut statements = vec![];
 
-        while *self.tokens.peek().unwrap() != Token::RBrace {
+        while self.tokens.peek().unwrap().token != Token::RBrace {
             statements.push(self.parse_statement().unwrap());
         }
 
@@ -310,7 +327,6 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
     }
 
     fn parse_assign(&mut self) -> Option<Statement> {
-        
         // let name = match name {
         //     Token::Ident(t) => t,
         //     t => panic!("texpected identifier, got {:?}", t)
@@ -320,10 +336,11 @@ impl<I: Iterator<Item = Token> + Clone> Program<I> {
 
         self.expect(Token::Assign);
 
-        let name = match self.tokens.peek().unwrap() {
+        let name = match &self.tokens.peek().unwrap().token {
             Token::Ident(t) => t,
-            t => panic!("texpected identifier, got {:?}", t)
-        }.clone();
+            t => panic!("texpected identifier, got {:?}", t),
+        }
+        .clone();
 
         let expr = self.parse_expression();
 

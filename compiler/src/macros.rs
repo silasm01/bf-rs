@@ -1,7 +1,14 @@
-use crate::{Instruction, symtab::SymbolTable};
+use crate::Instruction;
 
-impl SymbolTable {
-    pub fn macros(&mut self) {
+pub struct MacroState {
+    pub codegen: Vec<Instruction>,
+    pub raw_prog: String,
+    pub highwater: usize,
+    pub top_stack: usize
+}
+
+impl MacroState {
+    pub fn run(&mut self) {
         let t = self.macro_setup();
         self.raw_prog.push_str(&t);
 

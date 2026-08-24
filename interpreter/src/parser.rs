@@ -57,7 +57,6 @@ pub(crate) fn parse(program: String) -> (Vec<Instruction>, Vec<usize>) {
 
     parsed = jump_table(parsed);
 
-    // println!("Uncom: {:?}", uncompressed_lengths);
 
     (parsed, uncompressed_lengths)
 }
@@ -135,8 +134,6 @@ fn find_end(program: &Vec<Instruction>, start: usize) -> Option<usize> {
 
 fn is_mult_move(program: &Vec<Instruction>, start: usize, end: usize) -> Option<(usize, usize, HashMap<i8, i8>)> {
     let body = &program[start+1..end];
-
-    // println!("Body: {:?}", body);
 
     if body.is_empty() {
         return None;

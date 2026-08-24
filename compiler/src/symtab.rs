@@ -1,33 +1,44 @@
 use std::collections::HashMap;
 
-use crate::{Instruction, parser::{Expression, Statement}};
+use crate::{
+    codegen::CodegenState,
+    CompilerState,
+    inliner::InlinedPiece,
+    parser::{Expression, Statement},
+};
 
-pub struct SymbolTable {
-    pub statements: Vec<Statement>,
-    pub codegen: Vec<Instruction>,
+pub struct SymbolState {
+    pub inlined: Vec<InlinedPiece>,
     pub offsets: HashMap<String, usize>,
     pub current: usize,
     pub highwater: usize,
-    pub raw_prog: String,
-    pub top_stack: usize,
 }
 
-impl SymbolTable {
+impl SymbolState {
+    pub fn next(&self) -> CompilerState {
+        CompilerState::Codegen(CodegenState {
+            statements: self.inlined.clone(),
+            offsets: self.offsets.clone(),
+            codegen: vec![],
+            highwater: self.highwater
+        })
+    }
+
     fn declare(&mut self, name: String) {
         self.offsets.insert(name, self.current);
         self.current += 1;
         self.highwater = self.current.max(self.highwater);
     }
 
-    pub fn symtab(&mut self) {
-        self.statements
+    pub fn run(&mut self) {
+        self.inlined
             .clone()
             .iter_mut()
             .for_each(|statement| self.offset_statement(statement.clone()));
     }
 
-    fn offset_statement(&mut self, statement: Statement) {
-        match statement {
+    fn offset_statement(&mut self, statement: InlinedPiece) {
+        match statement.statement {
             Statement::FnDeclare(_, _, _) => panic!(),
             Statement::Let(name, expression) => {
                 self.declare(name);
@@ -62,19 +73,21 @@ impl SymbolTable {
             Expression::Binary(_, expression, expression1) => {
                 self.offset_expression(*expression);
                 self.offset_expression(*expression1);
-            },
+            }
             Expression::Call(_, expressions) => {
-                expressions.iter().for_each(|expression| self.offset_expression(expression.clone()));
-            },
+                expressions
+                    .iter()
+                    .for_each(|expression| self.offset_expression(expression.clone()));
+            }
             Expression::Block(statements) => {
                 let t = self.current.clone();
 
                 statements
                     .iter()
                     .for_each(|statement| self.offset_statement(statement.clone()));
-                
+
                 self.current = t;
-            },
+            }
         }
     }
 }

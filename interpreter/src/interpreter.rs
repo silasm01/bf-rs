@@ -158,14 +158,6 @@ impl Interpreter {
         
         let uncompressed_lengths; 
         (self.parsed_program, uncompressed_lengths) = parse(program.to_string());
-        // println!("{:?}", self.parsed_program);
-
-        // #[cfg(feature = "bench-internals")]
-        // self.parsed_program.iter().enumerate().for_each(|(i, _)| {
-        //     self.loop_count.push((i, 0));
-        // });
-
-        // println!("{:?}", self.visit_count);
 
         self.mode = InterpreterMode::Running;
 

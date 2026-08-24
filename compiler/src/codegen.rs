@@ -1,17 +1,35 @@
+use std::collections::HashMap;
+
 use crate::{
-    Instruction, parser::{BinOp, Expression, Statement}, symtab::SymbolTable,
+    CompilerState, Instruction, inliner::InlinedPiece, macros::MacroState, parser::{BinOp, Expression, Statement}
 };
 
-impl SymbolTable {
-    pub fn codegen(&mut self) {
+pub struct CodegenState {
+    pub statements: Vec<InlinedPiece>,
+    pub offsets: HashMap<String, usize>,
+    pub codegen: Vec<Instruction>,
+    pub highwater: usize
+}
+
+impl CodegenState {
+    pub fn next(&self) -> CompilerState {
+        CompilerState::Macro(MacroState {
+            codegen: self.codegen.clone(),
+            raw_prog: String::new(),
+            highwater: self.highwater,
+            top_stack: 0,
+        })
+    }
+
+    pub fn run(&mut self) {
         for statement in self.statements.clone().into_iter() {
             let v = &mut self.emit_stmt(statement);
             self.codegen.append(v);
-        }
+        }  
     }
 
-    fn emit_stmt(&mut self, statement: Statement) -> Vec<Instruction> {
-        match statement {
+    fn emit_stmt(&mut self, statement: InlinedPiece) -> Vec<Instruction> {
+        match statement.statement {
             Statement::FnDeclare(_, _, _) => panic!(),
             Statement::Let(name, expression) => {
                 let mut t = vec![];
