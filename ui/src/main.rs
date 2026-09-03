@@ -7,7 +7,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 mod draw;
 
 fn main() -> io::Result<()> {
-    let program = fs::read_to_string("compiler/tests/full.bs").unwrap();
+    let program = fs::read_to_string("compiler/tests/f.bs").unwrap();
 
     let mut compiler = Compiler::new(program);
 

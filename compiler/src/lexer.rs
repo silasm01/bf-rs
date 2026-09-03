@@ -206,7 +206,7 @@ impl LexerState {
                         Some(Piece { token: Token::Gte, span: Span { start, end: self.pos } })
 
                     } else {
-                        Some(Piece { token: Token::Lt, span: Span { start, end: self.pos } })
+                        Some(Piece { token: Token::Gt, span: Span { start, end: self.pos } })
                     }
                 }
                 Some('(') => {

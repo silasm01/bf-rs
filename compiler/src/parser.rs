@@ -332,15 +332,15 @@ impl ParserState {
         //     t => panic!("texpected identifier, got {:?}", t)
         // };
 
-        self.tokens.next();
-
-        self.expect(Token::Assign);
-
         let name = match &self.tokens.peek().unwrap().token {
             Token::Ident(t) => t,
             t => panic!("texpected identifier, got {:?}", t),
         }
         .clone();
+
+        self.tokens.next();
+
+        self.expect(Token::Assign);
 
         let expr = self.parse_expression();
 
